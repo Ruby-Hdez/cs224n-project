@@ -32,9 +32,38 @@ class CausalSelfAttention(nn.Module):
     return proj
 
   def attention(self, key, query, value, attention_mask):
+    """
+    Dhruv & Ruby Code
+    Given an input hidden state, we will project that state, split into heads,
+    compute attn scores, apply a causal mask, apply softmax, recombine heads, 
+    and produce final output projection, respectively. 
+    """
+    # key, query, value: [bs, num_heads, seq_len, head_dim]
+    # attention_mask: [bs, 1, 1, seq_len]
 
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    bs, num_heads, seq_len, head_dim = query.size()
+
+    # scaled dot product attention scores: [bs, num_heads, seq_len, seq_len]
+    attn_scores = torch.matmul(query, key.transpose(-1, -2))
+    attn_scores = attn_scores / (head_dim ** 0.5)
+
+    # causal mask - prevent attending to future tokens (upper triangle)
+    causal_mask = torch.tril(torch.ones((seq_len, seq_len), device=attn_scores.device, dtype=torch.bool))
+    attn_scores = attn_scores.masked_fill(~causal_mask, float("-inf"))
+
+    # apply provided attention mask
+    if attention_mask is not None:
+      attn_scores = attn_scores + attention_mask
+
+    # softmax -> dropout -> weighted sum of values
+    attn_probs = torch.softmax(attn_scores, dim=-1)
+    attn_probs = self.dropout(attn_probs)
+
+    context = torch.matmul(attn_probs, value)  #[bs, num_heads, seq_len, head_dim]
+
+    # merge heads back - [bs, seq_len, hidden_size]
+    context = rearrange(context, 'b h t d -> b t (h d)')
+    return context
 
 
   def forward(self, hidden_states, attention_mask):

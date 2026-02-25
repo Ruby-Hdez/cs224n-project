@@ -44,22 +44,30 @@ class GPT2Model(GPTPreTrainedModel):
     self.init_weights()
 
   def embed(self, input_ids):
+    """
+    Dhruv & Ruby Code
+    """
     input_shape = input_ids.size()
     seq_length = input_shape[1]
 
     inputs_embeds = None
 
-    ### YOUR CODE HERE
-    raise NotImplementedError
-
-
-    pos_ids = self.position_ids[:, :seq_length]
-    pos_embeds = None
-
     ### TODO: Use pos_ids to get position embedding from self.pos_embedding into pos_embeds.
     ###       Then, add two embeddings together; then apply dropout and return.
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    ### Dhruv & Ruby Code below
+
+    # token embeddings [bs, seq_len, hidden]
+    inputs_embeds = self.word_embedding(input_ids)
+
+    pos_ids = self.position_ids[:, :seq_length]
+    # position embeddings [1, seq_len, hidden]
+    pos_embeds = self.pos_embedding(pos_ids)
+
+    # combine + dropout (GPT2 does dropout on the summed embeddings)
+    hidden_states = inputs_embeds + pos_embeds
+    hidden_states = self.embed_dropout(hidden_states)
+
+    return hidden_states
 
 
   def encode(self, hidden_states, attention_mask):
@@ -100,13 +108,16 @@ class GPT2Model(GPTPreTrainedModel):
 
   def hidden_state_to_token(self, hidden_state):
     """
+    Dhruv & Ruby Code
     GPT-2 uses weight tying with the input word embeddings. The logits are the dot product between output hidden states
     and the word embedding weights:
 
       return hidden_state(s) * E^T
     """
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    ### OUR CODE HERE
+    # word_embedding.weight [vocab, hidden]
+    return torch.matmul(hidden_state, self.word_embedding.weight.t())
+    
 
 
   @classmethod

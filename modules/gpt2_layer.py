@@ -26,11 +26,15 @@ class GPT2Layer(nn.Module):
     TODO: Implement this helper method for the forward function.
       - This function is applied after the multi-head attention layer as well as after the feed forward layer.
       - GPT-2 layer applies dropout to the transformed output of each sub-layer,
-        before it is added to the sub-layer input. WE DO NOT APPLY THE LAYER NORM
-        IN THIS FUNCTION.
+        before it is added to the sub-layer input. WE DO NOT APPLY THE LAYER NORM IN THIS FUNCTION.
+    Dhruv & Ruby Code
     """
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    # apply dense layer 
+    transformed = dense_layer(output)
+    # apply dropout
+    transformed = dropout(transformed)
+    # residual add back to the sub layer input
+    return input + transformed
 
 
   def forward(self, hidden_states, attention_mask):
@@ -40,8 +44,18 @@ class GPT2Layer(nn.Module):
            - Layer normalization applied *before* the attention layer and feed-forward layer.
            - Apply dropout, residual connection, and layer normalization according to the plot in the assignment. (Use self.add)
            - A feed-forward layer that applies transformations to further refine the hidden states.
+    Dhruv & Ruby Code
     """
+    # self attention block (pre LN)
+    normed_h = self.attention_layer_norm(hidden_states)
+    attn_out = self.self_attention(normed_h, attention_mask) # [bs, seq_len, hidden]
+    hidden_states = self.add(hidden_states, attn_out, self.attention_dense, self.attention_dropout)
 
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    # feed forward block (pre LN)
+    normed_h2 = self.out_layer_norm(hidden_states)
+    ff = self.interm_dense(normed_h2) # [bs, seq_len, intermediate]
+    ff = self.interm_af(ff) # GELU
+    hidden_states = self.add(hidden_states, ff, self.out_dense, self.out_dropout)
+
+    return hidden_states
 
