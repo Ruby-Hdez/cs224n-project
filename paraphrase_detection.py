@@ -71,8 +71,13 @@ class ParaphraseGPT(nn.Module):
     """
 
     'Takes a batch of sentences and produces embeddings for them.'
-    ### YOUR CODE HERE
-    raise NotImplementedError
+    # version 1 - simple forward 
+    gpt_out = self.gpt(input_ids, attention_mask)
+    last_h = gpt_out["last_token"]  # [bs, hidden]
+
+    # vocab logits for the next token: [bs, vocab]
+    vocab_logits = self.gpt.hidden_state_to_token(last_h)
+    return vocab_logits
 
 
 
