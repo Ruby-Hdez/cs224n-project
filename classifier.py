@@ -65,14 +65,10 @@ class GPT2SentimentClassifier(torch.nn.Module):
   def forward(self, input_ids, attention_mask):
     '''Takes a batch of sentences and returns logits for sentiment classes'''
     # Get GPT-2 output; last_token is the hidden state of the last (non-padding) token per example.
-    gpt_output = self.gpt(input_ids, attention_mask)
-    last_token = gpt_output['last_token']  # [batch_size, hidden_size]
-    x = self.layernorm(last_token)
-    x = self.dropout(x)
-    x = self.dense(x)
-    x = self.activation(x)
-    x = self.dropout(x)
-    logits = self.out_proj(x)  # [batch_size, num_labels]
+    gpt_outputs = self.gpt(input_ids, attention_mask)
+    last_token = gpt_outputs["last_token"]   # [batch_size, hidden_size]
+    last_token = self.dropout(last_token)
+    logits = self.out_proj(last_token)         # [batch_size, num_labels]
     return logits
 
 
@@ -382,44 +378,44 @@ if __name__ == "__main__":
   args = get_args()
   seed_everything(args.seed)
 
-  print('Training Sentiment Classifier on SST...')
-  config = SimpleNamespace(
-    filepath='sst-classifier.pt',
-    lr=args.lr,
-    use_gpu=args.use_gpu,
-    epochs=args.epochs,
-    batch_size=args.batch_size,
-    hidden_dropout_prob=args.hidden_dropout_prob,
-    train='data/ids-sst-train.csv',
-    dev='data/ids-sst-dev.csv',
-    test='data/ids-sst-test-student.csv',
-    fine_tune_mode=args.fine_tune_mode,
-    dev_out='predictions/' + args.fine_tune_mode + '-sst-dev-out.csv',
-    test_out='predictions/' + args.fine_tune_mode + '-sst-test-out.csv'
-  )
-
-  train(config)
-
-  print('Evaluating on SST...')
-  test(config)
-
-  # print('Training Sentiment Classifier on cfimdb...')
+  # print('Training Sentiment Classifier on SST...')
   # config = SimpleNamespace(
-  #   filepath='cfimdb-classifier.pt',
+  #   filepath='sst-classifier.pt',
   #   lr=args.lr,
   #   use_gpu=args.use_gpu,
   #   epochs=args.epochs,
-  #   batch_size=8,
+  #   batch_size=args.batch_size,
   #   hidden_dropout_prob=args.hidden_dropout_prob,
-  #   train='data/ids-cfimdb-train.csv',
-  #   dev='data/ids-cfimdb-dev.csv',
-  #   test='data/ids-cfimdb-test-student.csv',
+  #   train='data/ids-sst-train.csv',
+  #   dev='data/ids-sst-dev.csv',
+  #   test='data/ids-sst-test-student.csv',
   #   fine_tune_mode=args.fine_tune_mode,
-  #   dev_out='predictions/' + args.fine_tune_mode + '-cfimdb-dev-out.csv',
-  #   test_out='predictions/' + args.fine_tune_mode + '-cfimdb-test-out.csv'
+  #   dev_out='predictions/' + args.fine_tune_mode + '-sst-dev-out.csv',
+  #   test_out='predictions/' + args.fine_tune_mode + '-sst-test-out.csv'
   # )
 
   # train(config)
 
-  # print('Evaluating on cfimdb...')
+  # print('Evaluating on SST...')
   # test(config)
+
+  print('Training Sentiment Classifier on cfimdb...')
+  config = SimpleNamespace(
+    filepath='cfimdb-classifier.pt',
+    lr=args.lr,
+    use_gpu=args.use_gpu,
+    epochs=args.epochs,
+    batch_size=8,
+    hidden_dropout_prob=args.hidden_dropout_prob,
+    train='data/ids-cfimdb-train.csv',
+    dev='data/ids-cfimdb-dev.csv',
+    test='data/ids-cfimdb-test-student.csv',
+    fine_tune_mode=args.fine_tune_mode,
+    dev_out='predictions/' + args.fine_tune_mode + '-cfimdb-dev-out.csv',
+    test_out='predictions/' + args.fine_tune_mode + '-cfimdb-test-out.csv'
+  )
+
+  train(config)
+
+  print('Evaluating on cfimdb...')
+  test(config)
