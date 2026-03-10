@@ -314,13 +314,13 @@ def train(args):
       print(f'{batch[1]}{output[1]}\n\n')
 
     # save checkpoint
-    save_model(model, optimizer, args, f'{epoch}_{args.filepath}')
+    # save_model(model, optimizer, args, f'{epoch}_{args.filepath}')
 
     # NEW - TO SAVE BEST MODEL in comparison to delta
     if train_loss < best_train_loss - min_delta:
       best_train_loss = train_loss
       epochs_without_improvement = 0
-      save_model(model, optimizer, args, f'best_{args.epochs-1}_{args.filepath}')
+      save_model(model, optimizer, args, f'best_{args.filepath}')
       print(f"New best model saved with train loss {best_train_loss:.3f}")
     else:
       epochs_without_improvement += 1
@@ -338,7 +338,7 @@ def generate_submission_sonnets(args):
   # saved = torch.load(f'{args.epochs-1}_{args.filepath}', weights_only=False) # OG version
   # NEW - load best model
   print(f"Loading model from best checkpoint...")
-  saved = torch.load(f'best_{args.epochs-1}_{args.filepath}', weights_only=False)
+  saved = torch.load(f'best_{args.filepath}', weights_only=False)
 
 
   model = SonnetGPT(saved['args'])
