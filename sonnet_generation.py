@@ -61,7 +61,16 @@ class SonnetGPT(nn.Module):
     not just the distribution over next tokens for the last token!
     """
     ### YOUR CODE HERE
-    raise NotImplementedError
+    # Run GPT-2
+    outputs = self.gpt(input_ids=input_ids, attention_mask=attention_mask)
+
+    # Hidden states for every token
+    hidden_states = outputs['last_hidden_state']   # [batch, seq_len, hidden]
+
+    # Convert to vocabulary logits
+    logits = self.gpt.hidden_state_to_token(hidden_states)
+
+    return logits
 
 
   def get_device(self):
@@ -69,50 +78,144 @@ class SonnetGPT(nn.Module):
       return param.device
 
   @torch.no_grad()
-  def generate(self, encoding, temperature=0.7, top_p=0.9, max_length=128):
+  def generate(
+    self,
+    encoding,
+    temperature=0.7,
+    top_k=40,
+    top_p=0.85,
+    repetition_penalty=1.1,
+    max_new_tokens=128,
+    target_new_lines=11,
+    newline_bias=2.0,
+    line_length_soft_cap=12,
+    min_new_tokens_before_eos=30
+  ):
     """
-    Generates an original sonnet using top-p sampling and softmax temperature.
+    Generate the rest of a sonnet autoregressively.
 
-    TODO: this is probably not ideal. You can look at hugging face's model.generate(...) function for inspiration.
-    In particular, generating multiple sequences and choosing the best with beam search is one avenue. Top_k is another;
-    there are many.
+    Improvements over the starter code:
+    1. Stops when we reach the target number of total lines (default: 14)
+    2. Uses both top-k and top-p filtering for more stable sampling
+    3. Applies light repetition penalty to reduce loops
+    4. Removes brittle string slicing at decode time
+    5. Keeps generation aligned with the sonnet task: continue from first 3 lines
+
+    Args:
+        encoding: tokenized prompt ids of shape [1, seq_len]
+        temperature: softmax temperature; lower = more conservative
+        top_k: keep only the top_k highest logit tokens before nucleus filtering
+        top_p: nucleus sampling threshold
+        repetition_penalty: penalize tokens already generated
+        max_new_tokens: max number of tokens to generate beyond the prompt
+        target_total_lines: stop once the full decoded sonnet reaches this many lines
+
+    Returns:
+        token_ids: full generated token ids including the prompt
+        generated_output: decoded full text including the prompt
     """
-    token_ids = encoding.to(self.get_device())
-    attention_mask = torch.ones(token_ids.shape, dtype=torch.int64).to(self.get_device())
+    device = self.get_device()
+    token_ids = encoding.to(device)
+    # attention mask is all ones because we're generating one contiguous sequence
+    attention_mask = torch.ones_like(token_ids, dtype=torch.int64, device=device)
 
+    # store the original prompt len so we know how many new tokens we added
+    prompt_len = token_ids.shape[1]
 
-    for _ in range(max_length):
-      # Forward pass to get logits
+    # use newline token to stop after generating ~11 more sonnet lines
+    newline_ids = self.tokenizer.encode("\n", add_special_tokens=False)
+    newline_token_id = newline_ids[0] if len(newline_ids) > 0 else None
+    generated_newlines = 0
+
+    for _ in range(max_new_tokens):
+      # forward pass: get logits for every position, then keep only the last step
       logits_sequence = self.forward(token_ids, attention_mask)
-      logits_last_token = logits_sequence[:, -1, :] / temperature  # Apply temperature scaling
+      next_token_logits = logits_sequence[:, -1, :]
 
-      # Convert logits to probabilities
-      probs = torch.nn.functional.softmax(logits_last_token, dim=-1)
+      # apply repetition penalty to discourage loops
+      # for every token already generated, slightly lower its attractiveness
+      if repetition_penalty != 1.0:
+        generated_token_set = set(token_ids[0].tolist())
+        for token_id in generated_token_set:
+          if next_token_logits[0, token_id] > 0:
+            next_token_logits[0, token_id] /= repetition_penalty
+          else:
+            next_token_logits[0, token_id] *= repetition_penalty
 
-      # Top-p (nucleus) sampling
-      sorted_probs, sorted_indices = torch.sort(probs, descending=True)
+      # temperature scaling where lower temp = less randomness
+      next_token_logits = next_token_logits / temperature
+
+      # encourage a newline when the current generated line is getting long
+      if newline_token_id is not None:
+        continuation_ids = token_ids[0, prompt_len:].tolist()
+
+        if newline_token_id in continuation_ids:
+          last_newline_pos = len(continuation_ids) - 1 - continuation_ids[::-1].index(newline_token_id)
+          tokens_since_newline = len(continuation_ids) - last_newline_pos - 1
+        else:
+          tokens_since_newline = len(continuation_ids)
+
+        if tokens_since_newline >= line_length_soft_cap:
+          next_token_logits[:, newline_token_id] += newline_bias
+
+        
+      # ---------- Top-k filtering ----------
+      if top_k is not None and top_k > 0:
+        k = min(top_k, next_token_logits.size(-1))
+        kth_vals = torch.topk(next_token_logits, k, dim=-1).values[:, -1].unsqueeze(-1)
+        next_token_logits = torch.where(
+          next_token_logits < kth_vals,
+          torch.full_like(next_token_logits, -float("inf")),
+          next_token_logits,
+        )
+
+      # convert filtered logits to probabilities before top-p filtering
+      probs = torch.softmax(next_token_logits, dim=-1)
+
+      # ---------- Top-p (nucleus) filtering ----------
+      sorted_probs, sorted_indices = torch.sort(probs, descending=True, dim=-1)
       cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
-      top_p_mask = cumulative_probs <= top_p
-      top_p_mask[..., 1:] = top_p_mask[..., :-1].clone()  # Shift mask right for proper thresholding
-      top_p_mask[..., 0] = True  # Always include the highest probability token
-      filtered_probs = sorted_probs * top_p_mask  # Zero out unlikely tokens
-      filtered_probs /= filtered_probs.sum(dim=-1, keepdim=True)  # Normalize probabilities
 
-      # Sample from filtered distribution
-      sampled_index = torch.multinomial(filtered_probs, 1)
-      sampled_token = sorted_indices.gather(dim=-1, index=sampled_index)
+      # keep the smallest prefix whose cumulative probability exceeds top_p
+      sorted_mask = cumulative_probs <= top_p
+      sorted_mask[..., 1:] = sorted_mask[..., :-1].clone()
+      sorted_mask[..., 0] = True  # always keep the best token
 
-      # Stop if end-of-sequence token is reached
-      if sampled_token.item() == self.tokenizer.eos_token_id:
-        break
+      filtered_sorted_probs = sorted_probs * sorted_mask
+      filtered_sorted_probs = filtered_sorted_probs / filtered_sorted_probs.sum(dim=-1, keepdim=True)
+
+      # sample one token from the filtered distribution
+      sampled_sorted_idx = torch.multinomial(filtered_sorted_probs, num_samples=1)
+      sampled_token = sorted_indices.gather(dim=-1, index=sampled_sorted_idx)
+
+      sampled_id = sampled_token.item()
+
+      num_generated_tokens = token_ids.shape[1] - prompt_len
+
+      # stop if EOS token is reached / only allow EOS after enough continuation has been generated
+      if sampled_id == self.tokenizer.eos_token_id:
+        if num_generated_tokens >= min_new_tokens_before_eos:
+          break
+        else:
+          continue
 
       # Append sampled token
       token_ids = torch.cat([token_ids, sampled_token], dim=1)
       attention_mask = torch.cat(
-        [attention_mask, torch.ones((1, 1), dtype=torch.int64).to(self.get_device())], dim=1
+        [attention_mask, torch.ones((attention_mask.size(0), 1), dtype=torch.int64, device=device)],
+        dim=1
       )
 
-    generated_output = self.tokenizer.decode(token_ids[0].cpu().numpy().tolist())[3:]
+      # Count generated newlines so we stop around the rest of the sonnet.
+      if newline_token_id is not None and sampled_id == newline_token_id:
+        generated_newlines += 1
+        if generated_newlines >= target_new_lines:
+          break
+
+    # Decode only the generated continuation for training preview/debugging.
+    continuation_ids = token_ids[0, prompt_len:]
+    generated_output = self.tokenizer.decode(continuation_ids, skip_special_tokens=True)
+
     return token_ids, generated_output
 
 
@@ -131,7 +234,7 @@ def save_model(model, optimizer, args, filepath):
 
 
 def train(args):
-  """Train GPT-2 for paraphrase detection on the Quora dataset."""
+  """Train GPT-2 for sonnet generation on the Sonnet dataset."""
   device = torch.device('cuda') if args.use_gpu else torch.device('cpu')
   # Create the data and its corresponding datasets and dataloader.
   sonnet_dataset = SonnetsDataset(args.sonnet_path)
@@ -148,10 +251,16 @@ def train(args):
   lr = args.lr
   optimizer = AdamW(model.parameters(), lr=lr)
 
+  # change - track best & stop early to prevent overfit
+  best_train_loss = float("inf")
+  patience = 2
+  epochs_without_improvement = 0
+  min_delta = 0.01
+
   # Run for the specified number of epochs.
   for epoch in range(args.epochs):
     model.train()
-    train_loss = 0
+    train_loss = 0.0
     num_batches = 0
 
     for batch in tqdm(sonnet_dataloader, desc=f'train-{epoch}', disable=TQDM_DISABLE):
@@ -162,11 +271,28 @@ def train(args):
 
       # Compute the loss, gradients, and update the model's parameters.
       optimizer.zero_grad()
-      logits = model(b_ids, b_mask)
-      logits = rearrange(logits[:, :-1].contiguous(), 'b t d -> (b t) d')  # Ignore the last prediction in the sequence.
-      labels = b_ids[:, 1:].contiguous().flatten()  # Ignore the first token to compose the labels.
-      loss = F.cross_entropy(logits, labels, reduction='mean')
+      logits = model(b_ids, b_mask) # fwd pass
+
+      # OUR CHANGE #
+      # Shift logits left: predict token t+1 from positions up to t
+      shift_logits = logits[:, :-1, :].contiguous()  # [batch, seq_len-1, vocab]
+      shift_labels = b_ids[:, 1:].contiguous()       # [batch, seq_len-1]
+      shift_mask = b_mask[:, 1:].contiguous()        # [batch, seq_len-1]
+
+      # Ignore padded positions in the loss 
+      # CrossEntropyLoss ignores label == -100
+      shift_labels = shift_labels.masked_fill(shift_mask == 0, -100)
+
+      # flatten for cross entropy
+      shift_logits = rearrange(shift_logits, "b t d -> (b t) d")
+      shift_labels = shift_labels.view(-1)
+
+      loss = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100)
       loss.backward()
+
+      # stabilize training a bit
+      torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+
       optimizer.step()
 
       train_loss += loss.item()
@@ -176,19 +302,44 @@ def train(args):
     print(f"Epoch {epoch}: train loss :: {train_loss :.3f}.")
     print('Generating several output sonnets...')
     model.eval()
-    for batch in held_out_sonnet_dataset:
+
+    # CHANGE - only print 3 not all 
+    num_previews = 3
+    for i, batch in enumerate(held_out_sonnet_dataset):
+      if i >= num_previews:
+        break
+
       encoding = model.tokenizer(batch[1], return_tensors='pt', padding=True, truncation=True).to(device)
       output = model.generate(encoding['input_ids'], temperature=args.temperature, top_p=args.top_p)
       print(f'{batch[1]}{output[1]}\n\n')
 
-    # TODO: consider a stopping condition to prevent overfitting on the small dataset of sonnets.
-    save_model(model, optimizer, args, f'{epoch}_{args.filepath}')
+    # save checkpoint
+    # save_model(model, optimizer, args, f'{epoch}_{args.filepath}')
+
+    # NEW - TO SAVE BEST MODEL in comparison to delta
+    if train_loss < best_train_loss - min_delta:
+      best_train_loss = train_loss
+      epochs_without_improvement = 0
+      save_model(model, optimizer, args, f'best_{args.filepath}')
+      print(f"New best model saved with train loss {best_train_loss:.3f}")
+    else:
+      epochs_without_improvement += 1
+      print(f"No significant improvement for {epochs_without_improvement} epoch(s).")
+    
+    # TODO - early stopping condition to prevent overfitting
+    if epochs_without_improvement >= patience:
+      print(f"Early stopping triggered at epoch {epoch}.")
+      break
 
 
 @torch.no_grad()
 def generate_submission_sonnets(args):
   device = torch.device('cuda') if args.use_gpu else torch.device('cpu')
-  saved = torch.load(f'{args.epochs-1}_{args.filepath}', weights_only=False)
+  # saved = torch.load(f'{args.epochs-1}_{args.filepath}', weights_only=False) # OG version
+  # NEW - load best model
+  print(f"Loading model from best checkpoint...")
+  saved = torch.load(f'best_{args.filepath}', weights_only=False)
+
 
   model = SonnetGPT(saved['args'])
   model.load_state_dict(saved['model'])
