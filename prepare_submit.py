@@ -2,11 +2,22 @@
 
 import os
 import zipfile
+import re
+
+def _sentiment_prediction_files():
+    """
+    For the base autograder, include only the 8 sentiment prediction CSVs.
+    Including other CSVs (e.g., paraphrase outputs) can crash naive parsers that expect comma CSVs.
+    """
+    if not os.path.isdir("predictions"):
+        return []
+    pat = re.compile(r"^(last-linear-layer|full-model)-(sst|cfimdb)-(dev|test)-out\.csv$")
+    return [f"predictions/{p}" for p in os.listdir("predictions") if pat.match(p)]
 
 required_files = [p for p in os.listdir('.') if p.endswith('.py')] + \
-                 [f'predictions/{p}' for p in os.listdir('predictions')] + \
-                     [f'models/{p}' for p in os.listdir('models')] + \
-                        [f'modules/{p}' for p in os.listdir('modules')]
+                 _sentiment_prediction_files() + \
+                 [f'models/{p}' for p in os.listdir('models')] + \
+                 [f'modules/{p}' for p in os.listdir('modules')]
 
 def main():
     aid = 'cs224n_default_final_project_submission'

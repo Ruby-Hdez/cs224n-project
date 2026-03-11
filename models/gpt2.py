@@ -100,8 +100,9 @@ class GPT2Model(GPTPreTrainedModel):
     sequence_output = self.encode(embedding_output, attention_mask=attention_mask)
     sequence_output = self.final_layer_norm(sequence_output)
 
-    # Get the hidden state of the final token.
-    last_non_pad_idx = attention_mask.sum(dim=1) - 1  # Subtract 1 to get last index
+    # Get the hidden state of the final token (last non-padding position per sequence).
+    # Clamp to avoid -1 when a sequence has no non-padding tokens (avoids index errors).
+    last_non_pad_idx = (attention_mask.sum(dim=1) - 1).clamp(min=0)
     last_token = sequence_output[torch.arange(sequence_output.shape[0]), last_non_pad_idx]
 
     return {'last_hidden_state': sequence_output, 'last_token': last_token}
