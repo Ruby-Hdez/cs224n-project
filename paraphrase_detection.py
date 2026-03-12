@@ -115,8 +115,13 @@ def train(args):
   model = model.to(device)
 
   lr = args.lr
-  optimizer = AdamW(model.parameters(), lr=lr, weight_decay=0.)
+  optimizer = AdamW(model.parameters(), lr=lr, weight_decay=0.01)
   best_dev_acc = 0
+
+  # early stopping settings: If dev accuracy doesn't improve 
+  # for `patience` epochs in a row, stop training early
+  patience = 2 # version 2 - prevent overfitting
+  epochs_without_improvement = 0
 
   # Run for the specified number of epochs.
   for epoch in range(args.epochs):
@@ -145,18 +150,29 @@ def train(args):
 
     dev_acc, dev_f1, *_ = model_eval_paraphrase(para_dev_dataloader, model, device)
 
+    # if dev accuracy improved, save the model and reset the counter
     if dev_acc > best_dev_acc:
       best_dev_acc = dev_acc
+      epochs_without_improvement = 0
       save_model(model, optimizer, args, args.filepath)
+      print(f"Epoch {epoch}: train loss :: {train_loss :.3f}, dev acc :: {dev_acc :.3f} -> new best model saved")
 
-    print(f"Epoch {epoch}: train loss :: {train_loss :.3f}, dev acc :: {dev_acc :.3f}")
+    # otherwise, count how many epochs in a row we haven't improved
+    else:
+      epochs_without_improvement += 1
+      print(f"Epoch {epoch}: train loss :: {train_loss :.3f}, dev acc :: {dev_acc :.3f}  -> no improvement ({epochs_without_improvement}/{patience})")
+
+    # stop early if dev accuracy hasn't improved for too long
+    if epochs_without_improvement >= patience:
+      print(f"Stopping early after {epoch + 1} epochs because dev accuracy has not improved for {patience} consecutive epochs.")
+      break
 
 
 @torch.no_grad()
 def test(args):
   """Evaluate your model on the dev and test datasets; save the predictions to disk."""
   device = torch.device('cuda') if args.use_gpu else torch.device('cpu')
-  saved = torch.load(args.filepath)
+  saved = torch.load(args.filepath, weights_only=False)
 
   model = ParaphraseGPT(saved['args'])
   model.load_state_dict(saved['model'])
