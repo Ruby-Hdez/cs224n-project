@@ -25,10 +25,21 @@ To test Part 1, you will run:
 In Part 2 of this project, you will use GPT2 (via cloze-style classification) detect if one sentence is a paraphrase of 
 another as well as generate sonnets via autoregressive language modeling.  
 
+In addition, this repo includes an **optional extension** on Gen-Z slang:
+
+- `slang_generation.py`: fine-tunes a Hugging Face `GPT2LMHeadModel` to translate formal phrases into Gen-Z slang, and prints
+  qualitative comparisons between the base GPT-2 model and the fine-tuned model (including an interactive prompt where you
+  can type your own examples).
+- `slang_detection.py`: trains a classifier on top of the in-repo `GPT2Model` to decide whether a `(formal, candidate_slang)`
+  pair is a correct slang translation. It also reports a zero-shot baseline using the unfine-tuned GPT-2 backbone so you
+  can compare base vs fine-tuned performance.
+
 To test Part 2, you will run:
 
 * `paraphrase_detection.py`: To perform paraphrase detection. 
 * `sonnet_generation.py`: To perform sonnet generation.
+* `slang_generation.py`: To fine-tune GPT-2 for Gen-Z slang generation and inspect base vs fine-tuned generations.
+* `slang_detection.py`: To train and evaluate a slang pair verification classifier and compare against a zero-shot GPT-2 baseline.
 
 Important: Adjust training hyperparameters, particularly batch size, according to your GPU's specifications to optimize performance and prevent out-of-memory errors.
 

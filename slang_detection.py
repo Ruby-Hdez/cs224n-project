@@ -316,6 +316,39 @@ def eval_accuracy(dataloader, model, device):
   return acc, y_pred, y_true, sent_ids
 
 
+@torch.no_grad()
+def eval_zero_shot_yes_no(dataloader, base_gpt, tokenizer: GPT2Tokenizer, yes_id: int, no_id: int, device):
+  """
+  Zero-shot baseline using the pre-trained GPT-2 language model.
+
+  For each example, we feed the prompt into GPT-2 and look at the next-token
+  logits for the vocabulary tokens corresponding to "yes"/"no". The higher
+  logit determines the prediction.
+  """
+  base_gpt.eval()
+  y_true: List[int] = []
+  y_pred: List[int] = []
+
+  for batch in tqdm(dataloader, desc="zero-shot-eval", disable=TQDM_DISABLE):
+    b_ids = batch["token_ids"].to(device)
+    b_mask = batch["attention_mask"].to(device)
+    labels01 = batch["labels"].cpu().numpy().astype(int).tolist()
+
+    gpt_out = base_gpt(b_ids, b_mask)
+    last_h = gpt_out["last_token"]  # [bs, hidden]
+    vocab_logits = base_gpt.hidden_state_to_token(last_h)  # [bs, vocab]
+
+    yes_logits = vocab_logits[:, yes_id]
+    no_logits = vocab_logits[:, no_id]
+    preds01 = (yes_logits > no_logits).long().cpu().numpy().astype(int).tolist()
+
+    y_true.extend(labels01)
+    y_pred.extend(preds01)
+
+  acc = float(np.mean([int(p == t) for p, t in zip(y_pred, y_true)])) if y_true else 0.0
+  return acc
+
+
 def train_and_eval(args):
   device = torch.device("cuda") if args.use_gpu and torch.cuda.is_available() else torch.device("cpu")
 
@@ -344,6 +377,12 @@ def train_and_eval(args):
 
   train_dl = DataLoader(train_ds, shuffle=True, batch_size=args.batch_size, collate_fn=train_ds.collate_fn)
   dev_dl = DataLoader(dev_ds, shuffle=False, batch_size=args.batch_size, collate_fn=dev_ds.collate_fn)
+
+  # --- Baseline: zero-shot base GPT-2 predicting "yes"/"no" directly ---
+  params = model_size_to_params(args.model_size)
+  base_gpt = GPT2Model.from_pretrained(model=args.model_size, **params).to(device)
+  zero_shot_acc = eval_zero_shot_yes_no(dev_dl, base_gpt, tokenizer, train_ds.yes_id, train_ds.no_id, device)
+  print(f"[Slang detection] Zero-shot base GPT-2 dev accuracy: {zero_shot_acc:.4f}")
 
   model = SlangVerifierGPT(args).to(device)
   optimizer = AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
@@ -385,6 +424,20 @@ def train_and_eval(args):
 
   dev_acc, dev_pred, dev_true, dev_sent_ids = eval_accuracy(dev_dl, model, device)
   print(f"Best dev acc :: {dev_acc:.4f}")
+
+  # Persist comparison metrics for later analysis/plotting.
+  os.makedirs("results", exist_ok=True)
+  metrics_path = os.path.join("results", "slang_detection_metrics.csv")
+  header = "seed,model_size,epochs,lr,val_ratio,neg_ratio,zero_shot_dev_acc,ft_best_dev_acc\n"
+  row = (
+    f"{args.seed},{args.model_size},{args.epochs},{args.lr},{args.val_ratio},{args.neg_ratio},"
+    f"{zero_shot_acc:.6f},{dev_acc:.6f}\n"
+  )
+  write_header = not os.path.exists(metrics_path)
+  with open(metrics_path, "a+") as f:
+    if write_header:
+      f.write(header)
+    f.write(row)
 
   os.makedirs(os.path.dirname(args.dev_out) or ".", exist_ok=True)
   lines = ["id, \tPredicted_Is_Slang_Correct"] + [f"{sid}, \t{p}" for sid, p in zip(dev_sent_ids, dev_pred)]

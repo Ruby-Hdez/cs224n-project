@@ -381,6 +381,11 @@ def main():
   tokenizer = GPT2TokenizerFast.from_pretrained(args.model)
   tokenizer.pad_token = tokenizer.eos_token
 
+  # Baseline model used only for qualitative comparison at the end.
+  base_model = GPT2LMHeadModel.from_pretrained(args.model)
+  base_model.to(device)
+
+  # Fine-tuning model (a fresh instance) that will be trained below.
   model = GPT2LMHeadModel.from_pretrained(args.model)
   model.to(device)
 
@@ -432,16 +437,41 @@ def main():
   eval_out = trainer.evaluate()
   print("Final eval:", eval_out)
 
-  # Quick qualitative samples
+  # Qualitative comparison: show base vs fine-tuned outputs on a few prompts.
+  print("\n=== Qualitative slang comparison (base vs fine-tuned) ===")
   examples = [
     "That was really good",
     "I am extremely tired",
     "Stop lying to me",
   ]
-  gens = generate_examples(model, tokenizer, device, examples)
-  for g in gens:
+  # Base model generations
+  base_gens = generate_examples(base_model, tokenizer, device, examples)
+  # Fine-tuned model generations
+  ft_gens = generate_examples(model, tokenizer, device, examples)
+
+  for i, formal in enumerate(examples):
     print("----")
-    print(g)
+    print(f"Formal: {formal}")
+    print(f" Base GPT-2      -> {base_gens[i]}")
+    print(f" Fine-tuned GPT-2 -> {ft_gens[i]}")
+
+  # Allow user to type custom examples for interactive comparison.
+  print("\nYou can now type your own formal sentences to compare.")
+  print("Press Enter on an empty line to finish.\n")
+  while True:
+    try:
+      user_inp = input("Enter a formal sentence (or just press Enter to quit): ").strip()
+    except EOFError:
+      break
+    if not user_inp:
+      break
+    user_examples = [user_inp]
+    user_base = generate_examples(base_model, tokenizer, device, user_examples)[0]
+    user_ft = generate_examples(model, tokenizer, device, user_examples)[0]
+    print("----")
+    print(f"Formal: {user_inp}")
+    print(f" Base GPT-2      -> {user_base}")
+    print(f" Fine-tuned GPT-2 -> {user_ft}")
 
 
 if __name__ == "__main__":
